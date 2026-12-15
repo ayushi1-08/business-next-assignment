@@ -1,0 +1,3 @@
+# Corpus manifest: document status, precedence and quarantine list.
+# Filled in Phase 3. Left as an empty list so the file parses as valid YAML now.
+documents: []
