@@ -877,3 +877,85 @@ def decide(
             ),
         ),
     )
+
+
+# --- degraded mode: no account state -------------------------------------------------
+
+# Intents that can be answered from policy alone. Annual fee and product terms are NOT
+# here: both depend on the customer's product, and quoting the wrong product's figures
+# is a defect. Limit requests need the account by definition.
+POLICY_ONLY_INTENTS = frozenset(
+    {
+        Intent.FOREIGN_MARKUP,
+        Intent.CASH_ADVANCE,
+        Intent.LATE_FEE,
+        Intent.DISPUTE,
+        Intent.SCORE_DISCLOSURE,
+        Intent.CARD_BLOCK,
+        Intent.STATEMENT,
+        Intent.STANDING_INSTRUCTION,
+        Intent.COMPLAINT,
+        Intent.UNKNOWN,
+    }
+)
+_ACCOUNT_FACTS_IN_POLICY_ANSWERS = {
+    "statement_balance",
+    "late_fee_applicable_if_late",
+    "existing_open_dispute",
+}
+
+
+def decide_without_account(
+    intent: Intent,
+    as_of: date,
+    *,
+    intent_confidence: float = 1.0,
+    dispute_type: str | None = None,
+) -> Decision | None:
+    """The policy-only answer used when account details cannot be fetched, or None if
+    the question needs the account. Built by running the normal rules against a
+    placeholder account and then REMOVING every account-derived fact, so the policy
+    figures are the same ones the normal path uses. Sales are suppressed because we
+    cannot tell whether the customer is vulnerable."""
+    if intent_confidence < MIN_INTENT_CONFIDENCE:
+        intent = Intent.UNKNOWN
+    if intent not in POLICY_ONLY_INTENTS:
+        return None
+    full = decide(_PLACEHOLDER_ACCOUNT, intent, as_of, dispute_type=dispute_type)
+    facts = tuple(
+        f
+        for f in full.facts
+        if f.source == "policy" or (f.source == "computed" and f.name == "queue_sla_hours")
+    )
+    facts = tuple(f for f in facts if f.name not in _ACCOUNT_FACTS_IN_POLICY_ANSWERS)
+    clause_ids = {f.clause for f in facts if f.clause}
+    return full.model_copy(
+        update={
+            "facts": facts,
+            "clauses": tuple(c for c in full.clauses if c.chunk_id in clause_ids),
+            "flags": DecisionFlags(suppress_sales=True),
+            "internal": InternalAudit(),
+        }
+    )
+
+
+# Never shown to anyone: it only lets decide() run so its policy facts can be reused.
+# Every value that could leak into a reply is stripped by decide_without_account.
+_PLACEHOLDER_ACCOUNT = AccountState(
+    customer_id="CUST-0000",
+    name="placeholder",
+    card_product="Classic",
+    current_limit=0,
+    statement_balance=0,
+    minimum_due=0,
+    due_date=date(2000, 1, 1),
+    card_year_spend=0,
+    open_dispute=False,
+    vulnerable_flag=False,
+    last_limit_increase_date=None,
+    kyc_last_done=date(2000, 1, 1),
+    kyc_risk_band="low",
+    months_repayment_history=0,
+    avg_utilisation_3m=0.0,
+    behavioural_score=0,
+)

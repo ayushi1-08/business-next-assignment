@@ -17,7 +17,7 @@ from typing import Any, Protocol
 from pydantic import BaseModel, ConfigDict
 
 from agent.config import Settings
-from agent.errors import ConfigError, LLMUnavailable
+from agent.errors import ConfigError, LLMBadOutput, LLMUnavailable
 
 
 class LLMResult(BaseModel):
@@ -107,12 +107,12 @@ class AnthropicClient:
         if response.stop_reason == "refusal":
             raise LLMUnavailable("LLM declined the request")
         if response.stop_reason == "max_tokens":
-            raise LLMUnavailable("LLM output was truncated")
+            raise LLMBadOutput("LLM output was truncated")
         text = next((b.text for b in response.content if b.type == "text"), "")
         try:
             data = json.loads(text)
         except json.JSONDecodeError as exc:
-            raise LLMUnavailable("LLM returned invalid JSON") from exc
+            raise LLMBadOutput("LLM returned invalid JSON") from exc
         return LLMResult(
             data=data,
             text=text,

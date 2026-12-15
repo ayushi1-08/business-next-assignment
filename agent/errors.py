@@ -39,3 +39,10 @@ class ConfigError(AgentError):
 
 class LLMUnavailable(AgentError):
     """The LLM call failed or returned output we could not use."""
+
+
+class LLMBadOutput(LLMUnavailable):
+    """The LLM answered, but the output was unusable (truncated or invalid JSON). Unlike
+    an outage, one more attempt may succeed, so the pipeline retries once before
+    falling back to templates. Transport errors (timeouts, rate limits) are already
+    retried by the SDK itself (max_retries=2), so they go straight to templates."""

@@ -10,19 +10,11 @@ from typing import Any
 import pytest
 
 from agent.config import load_settings
-from agent.errors import LLMUnavailable
 from agent.fake_llm import FakeLLM, classify_by_keywords
-from agent.pipeline import (
-    MSG_ACCOUNT_UNAVAILABLE,
-    MSG_INJECTION_REFUSAL,
-    MSG_INVALID_INPUT,
-    MSG_SERVICE_UNAVAILABLE,
-    PROMPT_VERSION,
-    Agent,
-)
+from agent.pipeline import MSG_INJECTION_REFUSAL, MSG_INVALID_INPUT, PROMPT_VERSION, Agent
 from agent.retrieval import build_retriever
 from tools.account_tools import AccountTools, load_accounts
-from tools.failures import AlwaysFail, FailurePolicy, NeverFail
+from tools.failures import FailurePolicy, NeverFail
 from tools.runtime import ToolRuntime
 
 SETTINGS = load_settings({"LLM_PROVIDER": "fake", "AS_OF_DATE": "2026-09-01"})
@@ -49,16 +41,24 @@ class SpyRuntime(ToolRuntime):
         return super().raise_service_request(customer_id, category, summary)
 
 
-def make_agent(llm: FakeLLM | None = None, policy: FailurePolicy | None = None):
-    tools = SpyRuntime(policy)
+def make_agent(
+    llm: Any = None,
+    policy: FailurePolicy | None = None,
+    tools: ToolRuntime | None = None,
+    retriever: Any = None,
+    **agent_kwargs: Any,
+):
+    tools = tools or SpyRuntime(policy)
     llm = llm or FakeLLM()
     agent = Agent(
         SETTINGS,
         llm,
         tools,
-        RETRIEVER,
+        retriever or RETRIEVER,
         trace_id_factory=lambda: "trace-test",
         customer_names={cid: acc["name"] for cid, acc in ACCOUNTS.items()},
+        sleep=lambda _s: None,  # no real backoff waits in tests
+        **agent_kwargs,
     )
     return agent, tools, llm
 
@@ -157,19 +157,7 @@ def test_injection_refused_without_account_lookup() -> None:
     assert llm.calls == []  # the injected text never even reaches the LLM
 
 
-# --- failure UX -------------------------------------------------------------------
-
-
-def test_account_timeout_gives_designed_message() -> None:
-    agent, _, _ = make_agent(policy=AlwaysFail())
-    r = agent.handle("What is the markup in Singapore?", "CUST-2007")
-    assert r.status == "degraded" and r.message == MSG_ACCOUNT_UNAVAILABLE
-    assert r.claims == () and r.request is None
-
-
-def test_unknown_session_customer_is_degraded() -> None:
-    agent, _, _ = make_agent()
-    assert agent.handle("What is the markup?", "CUST-9999").message == MSG_ACCOUNT_UNAVAILABLE
+# --- input validation (other failure UX: tests/test_resilience.py) ---------------
 
 
 @pytest.mark.parametrize(
@@ -181,22 +169,6 @@ def test_invalid_input_rejected_before_any_call(message: str, customer: str) -> 
     r = agent.handle(message, customer)
     assert r.status == "degraded" and r.message == MSG_INVALID_INPUT
     assert tools.lookups == [] and llm.calls == []
-
-
-@pytest.mark.parametrize(
-    "scripted",
-    [
-        {"IntentResult": [LLMUnavailable("down")]},
-        {"IntentResult": [{"intent": "approve_everything", "confidence": 1}]},
-        {"ComposerOutput": [LLMUnavailable("down")]},
-        {"ComposerOutput": [{"opening": "ok", "claims": [{"text": "x", "chunk_ids": []}]}]},
-        {"ComposerOutput": [{"opening": ["not", "text"], "claims": [], "closing": ""}]},
-    ],
-)
-def test_llm_failures_give_designed_message(scripted: dict) -> None:
-    agent, _, _ = make_agent(FakeLLM(scripted))
-    r = agent.handle("What is the markup in Singapore?", "CUST-2007")
-    assert r.status == "degraded" and r.message == MSG_SERVICE_UNAVAILABLE
 
 
 # --- what the LLM sees ------------------------------------------------------------
