@@ -30,6 +30,7 @@ MODULES = [
     "agent.ingest",
     "agent.query",
     "scripts.search",
+    "scripts.print_decisions",
     "tools.account_tools",
     "tools.failures",
     "tools.routing",
