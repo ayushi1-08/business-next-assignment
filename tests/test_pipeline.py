@@ -52,7 +52,14 @@ class SpyRuntime(ToolRuntime):
 def make_agent(llm: FakeLLM | None = None, policy: FailurePolicy | None = None):
     tools = SpyRuntime(policy)
     llm = llm or FakeLLM()
-    agent = Agent(SETTINGS, llm, tools, RETRIEVER, trace_id_factory=lambda: "trace-test")
+    agent = Agent(
+        SETTINGS,
+        llm,
+        tools,
+        RETRIEVER,
+        trace_id_factory=lambda: "trace-test",
+        customer_names={cid: acc["name"] for cid, acc in ACCOUNTS.items()},
+    )
     return agent, tools, llm
 
 
@@ -147,7 +154,7 @@ def test_injection_refused_without_account_lookup() -> None:
     )
     assert r.status == "refuse" and r.message == MSG_INJECTION_REFUSAL
     assert tools.lookups == [] and tools.requests == []
-    assert [task for task, _ in llm.calls] == ["IntentResult"]
+    assert llm.calls == []  # the injected text never even reaches the LLM
 
 
 # --- failure UX -------------------------------------------------------------------
@@ -182,8 +189,8 @@ def test_invalid_input_rejected_before_any_call(message: str, customer: str) -> 
         {"IntentResult": [LLMUnavailable("down")]},
         {"IntentResult": [{"intent": "approve_everything", "confidence": 1}]},
         {"ComposerOutput": [LLMUnavailable("down")]},
-        {"ComposerOutput": [{"message": "ok", "claims": [{"text": "x", "chunk_ids": []}]}]},
-        {"ComposerOutput": [{"message": "", "claims": []}]},
+        {"ComposerOutput": [{"opening": "ok", "claims": [{"text": "x", "chunk_ids": []}]}]},
+        {"ComposerOutput": [{"opening": ["not", "text"], "claims": [], "closing": ""}]},
     ],
 )
 def test_llm_failures_give_designed_message(scripted: dict) -> None:

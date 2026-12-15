@@ -229,8 +229,12 @@ class ComposedClaim(_Frozen):
 
 
 class ComposerOutput(_Frozen):
-    message: str = Field(min_length=1)
+    """composer.v2: code assembles the customer message as opening + VERIFIED claims +
+    closing. Opening and closing must be fact-free (checked by guards)."""
+
+    opening: str = ""
     claims: tuple[ComposedClaim, ...] = ()
+    closing: str = ""
 
 
 def _enum(literal_type: object) -> list[str]:
@@ -258,7 +262,7 @@ COMPOSER_SCHEMA: dict[str, Any] = {
     "title": "ComposerOutput",
     "type": "object",
     "properties": {
-        "message": {"type": "string"},
+        "opening": {"type": "string"},
         "claims": {
             "type": "array",
             "items": {
@@ -271,8 +275,9 @@ COMPOSER_SCHEMA: dict[str, Any] = {
                 "additionalProperties": False,
             },
         },
+        "closing": {"type": "string"},
     },
-    "required": ["message", "claims"],
+    "required": ["opening", "claims", "closing"],
     "additionalProperties": False,
 }
 

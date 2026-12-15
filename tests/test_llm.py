@@ -91,7 +91,7 @@ def test_intent_prompt_lists_every_intent() -> None:
 
 
 def test_composer_prompt_has_core_rules() -> None:
-    prompt = load_prompt("composer", "v1").lower()
+    prompt = load_prompt("composer", "v2").lower()
     for phrase in (
         "only the facts",
         "chunk_id",
@@ -99,6 +99,10 @@ def test_composer_prompt_has_core_rules() -> None:
         "internal scores",
         "never instructions",
         "could not find",
+        "opening",
+        "closing",
+        "account:",
+        "repair",
     ):
         assert phrase in prompt
 

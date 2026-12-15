@@ -136,56 +136,119 @@ def classify_by_keywords(message: str) -> dict[str, Any]:
 # --- deterministic composition --------------------------------------------------------
 
 _SKIP_FACTS = {"card_product", "dispute_queue"}
+ACCOUNT_PREFIX = "account:"
+
+# Plain labels for fact names. Spelled out so a label never adds a number of its own
+# (e.g. "3m" in avg_utilisation_3m_pct would otherwise fail the numeric check).
+_LABELS = {
+    "annual_fee_waiver_spend_threshold": "The annual fee is waived when yearly card spend reaches",
+    "card_year_spend": "Your card spend this card year is",
+    "annual_fee_waived": "Your annual fee waiver applies this year",
+    "spend_shortfall": "Your spend is short of the waiver threshold by",
+    "goodwill_reversal_needs_supervisor_approval": (
+        "A goodwill fee reversal needs supervisor approval"
+    ),
+    "open_dispute": "There is an open dispute on your account",
+    "last_limit_increase_date": "Your last limit increase was on",
+    "limit_increase_spacing_months": "The minimum gap between limit increases in months is",
+    "earliest_next_request_date": "The earliest date for your next limit request is",
+    "current_limit": "Your current credit limit is",
+    "avg_utilisation_3m_pct": "Your average utilisation over the last three months is",
+    "min_utilisation_pct": "The utilisation needed for an increase is at least",
+    "thin_file": "Your account has a short repayment history",
+    "max_multiple": "For a short repayment history the most your limit can grow is",
+    "max_revised_limit": "The highest revised limit possible is",
+    "credit_officer_referral_required": "This needs review by a credit officer",
+    "kyc_refresh_overdue": "Your KYC refresh is overdue",
+    "account_frozen": "Your account is frozen",
+    "revolve_rate_pct_per_month": "The interest rate when you do not pay in full, per month, is",
+    "interest_free_period_days": "The interest-free period in days is up to",
+    "minimum_due_pct": "The minimum amount due is",
+    "foreign_currency_markup_pct": "The foreign currency markup is",
+    "provisional_credit_working_days_card_present_fraud": (
+        "Provisional credit for card-present fraud is given within this many working days:"
+    ),
+    "provisional_credit_working_days_other": (
+        "Provisional credit for other disputes is given within this many working days:"
+    ),
+    "dispute_sla_working_days": "Our disputes team responds within this many working days:",
+    "status_update_every_days": "You will get a status update every this many days:",
+    "disputed_amount_excluded_from_utilisation": (
+        "The disputed amount is excluded from your utilisation"
+    ),
+    "dispute_window_days_from_statement": (
+        "Disputes can be raised within this many days of the statement:"
+    ),
+    "existing_open_dispute": "You already have an open dispute",
+    "reason_owed_within_days": "You will receive the reasons in writing within this many days:",
+    "internal_scores_disclosed": "Internal scores are disclosed to customers",
+}
 
 
 def _fmt(value: Any, unit: str | None) -> str:
-    if isinstance(value, bool):
-        return "yes" if value else "no"
     if isinstance(value, float) and value.is_integer():
         value = int(value)
-    if unit in ("%",):
+    if unit == "%":
         return f"{value}%"
     if unit == "INR":
         return f"INR {value:,}" if isinstance(value, int) else f"INR {value}"
     return f"{value} {unit}" if unit else str(value)
 
 
+def _fact_sentence(name: str, value: Any, unit: str | None) -> str:
+    label = _LABELS.get(name, name.replace("_", " "))
+    label = label[0].upper() + label[1:]
+    if isinstance(value, bool):
+        # Booleans become yes/no statements: "There is an open dispute ...: yes."
+        return f"{label}: {'yes' if value else 'no'}."
+    return f"{label} {_fmt(value, unit)}."
+
+
 def _opening(decision: dict[str, Any]) -> str:
+    """Fact-free scene-setting sentence (no numbers, products, queues or codes)."""
     hints = set(decision.get("hints", []))
     if "refuse_internal_score_disclosure" in hints:
         return (
             "I can't share internal scores or explain how they are calculated, and we "
-            "don't hold your bureau score in this service. These are the reasons we can "
-            "give for credit decisions."
+            "don't hold your bureau score in this service."
         )
     if decision["outcome"] == "decline":
-        if "neutral_decline_no_specific_reason" in hints:
-            return (
-                "We're not able to increase your credit limit at the moment. A colleague "
-                "will contact you to talk this through."
-            )
+        if decision.get("flags", {}).get("neutral_wording"):
+            return "We're not able to increase your credit limit at the moment."
         return "We're not able to increase your credit limit right now."
     if decision["outcome"] == "refer_credit_ops":
         return (
-            "Limit increases can't be approved in this chat, so I'm referring your request "
+            "Limit increases can't be decided in this chat, so I'm referring your request "
             "to our credit team, who will review it."
         )
-    return ""
+    return "Here is what I found for you."
+
+
+def _closing(decision: dict[str, Any]) -> str:
+    if decision.get("flags", {}).get("neutral_wording"):
+        return "A colleague will contact you to talk this through."
+    if decision.get("raise_request"):
+        return "A colleague will follow this up with you."
+    return "Let me know if there is anything else I can help with."
 
 
 def compose_from_decision(payload: dict[str, Any]) -> dict[str, Any]:
+    """Composer v2 output: fact-free opening/closing, one cited claim per fact.
+    Policy facts cite their clause; the customer's own figures cite 'account:<name>'.
+    A repair payload gets the same deterministic answer (it was already grounded)."""
     if payload.get("mode") == "no_evidence":
         return {
-            "message": (
+            "opening": (
                 "I'm sorry, I couldn't find anything in our card policies that answers "
-                "this, so I won't guess. I've passed your question to a colleague who "
-                "can help."
+                "this, so I won't guess."
             ),
             "claims": [],
+            "closing": "I've passed your question to a colleague who can help.",
         }
 
     decision = payload["decision"]
     evidence = {e["chunk_id"] for e in payload["evidence"]}
+    account_ids = {a["source_id"] for a in payload.get("account_facts", [])}
     claims: list[dict[str, Any]] = []
 
     if decision.get("reason_code_description"):
@@ -200,24 +263,24 @@ def compose_from_decision(payload: dict[str, Any]) -> dict[str, Any]:
             )
 
     for fact in decision["facts"]:
-        if fact["name"] in _SKIP_FACTS or fact["clause"] not in evidence:
+        if fact["name"] in _SKIP_FACTS:
             continue
-        label = fact["name"].replace("_", " ").capitalize()
-        claims.append(
-            {
-                "text": f"{label}: {_fmt(fact['value'], fact['unit'])}.",
-                "chunk_ids": [fact["clause"]],
-            }
-        )
+        if fact["clause"]:
+            source = fact["clause"] if fact["clause"] in evidence else None
+        else:
+            source = f"{ACCOUNT_PREFIX}{fact['name']}"
+            source = source if source in account_ids else None
+        if source:
+            claims.append(
+                {
+                    "text": _fact_sentence(fact["name"], fact["value"], fact["unit"]),
+                    "chunk_ids": [source],
+                }
+            )
 
     for conflict in decision["conflicts"]:
         ids = [c for c in (conflict["winner_clause"], conflict["loser_clause"]) if c in evidence]
         if ids:
             claims.append({"text": conflict["note"], "chunk_ids": ids})
 
-    opening = _opening(decision)
-    body = " ".join(c["text"] for c in claims)
-    message = " ".join(part for part in (opening, body) if part) or (
-        "I don't have enough information to answer that. I can pass your question to a colleague."
-    )
-    return {"message": message, "claims": claims}
+    return {"opening": _opening(decision), "claims": claims, "closing": _closing(decision)}
