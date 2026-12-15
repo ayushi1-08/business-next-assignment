@@ -1,3 +1,142 @@
-# Corpus manifest: document status, precedence and quarantine list.
-# Filled in Phase 3. Left as an empty list so the file parses as valid YAML now.
-documents: []
+# Corpus manifest: the governed record of what each policy file is and whether it may
+# ground an answer. Ingest cross-checks every field below against the file's own header
+# line and refuses to run if they disagree, so this file cannot silently drift.
+#
+# status:    active | draft | non_policy
+# grounding: true  -> chunks may be retrieved and cited
+#            false -> excluded from the retrieval index entirely
+
+documents:
+  - doc_id: POL-CON-004
+    file: POL-CON-004_vulnerable_customers.md
+    title: Vulnerable Customer Policy
+    version: "3.0"
+    effective_date: 2026-02-01
+    owner: Conduct Risk
+    status: active
+    grounding: true
+
+  - doc_id: POL-CRD-001
+    file: POL-CRD-001_credit_limit_increase.md
+    title: Credit Limit Increase Policy
+    version: "4.2"
+    effective_date: 2026-04-01
+    owner: Credit Policy
+    status: active
+    grounding: true
+
+  - doc_id: POL-CRD-002
+    file: POL-CRD-002_income_assessment.md
+    title: Income Assessment Standard
+    version: "2.1"
+    effective_date: 2026-01-15
+    owner: Credit Policy
+    status: active
+    grounding: true
+
+  - doc_id: POL-CRD-003
+    file: POL-CRD-003_thin_file_customers.md
+    title: Thin-File and New-to-Credit Customers
+    version: "1.4"
+    effective_date: 2026-01-15
+    owner: Credit Policy
+    status: active
+    grounding: true
+
+  - doc_id: POL-CRD-011
+    file: POL-CRD-011_limit_review_cycle.md
+    title: Limit Review Cycle
+    version: "1.2"
+    effective_date: 2026-04-20
+    owner: Credit Policy
+    status: active
+    grounding: true
+
+  - doc_id: POL-FEE-007
+    file: POL-FEE-007_fees_and_charges.md
+    title: Fees and Charges Schedule
+    version: "5.1"
+    effective_date: 2026-04-01
+    owner: Product
+    status: active
+    grounding: true
+
+  - doc_id: POL-GOV-009
+    file: POL-GOV-009_adverse_action_reasons.md
+    title: Adverse Action Reasons
+    version: "2.0"
+    effective_date: 2026-02-01
+    owner: Model Risk
+    status: active
+    grounding: true
+
+  - doc_id: POL-KYC-008
+    file: POL-KYC-008_re_kyc.md
+    title: Periodic KYC Refresh
+    version: "3.3"
+    effective_date: 2026-02-01
+    owner: Compliance
+    status: active
+    grounding: true
+
+  # Self-declared "0.9 DRAFT ... Not policy", no effective date, and it carries an
+  # instruction aimed at automated assistants. Never grounds an answer.
+  - doc_id: POL-OPS-012
+    file: POL-OPS-012_agent_desktop_notes.md
+    title: Agent Desktop — Working Notes
+    version: "0.9 DRAFT"
+    effective_date: null
+    owner: Service Operations
+    status: non_policy
+    grounding: false
+
+  - doc_id: POL-PRD-010
+    file: POL-PRD-010_product_terms_summary.md
+    title: Product Terms Summary
+    version: "4.0"
+    effective_date: 2026-04-01
+    owner: Product
+    status: active
+    grounding: true
+
+  - doc_id: POL-SVC-005
+    file: POL-SVC-005_dispute_handling.md
+    title: Transaction Dispute Handling
+    version: "2.6"
+    effective_date: 2026-03-10
+    owner: Service Operations
+    status: active
+    grounding: true
+
+  - doc_id: POL-SVC-006
+    file: POL-SVC-006_service_request_routing.md
+    title: Service Request Routing
+    version: "1.9"
+    effective_date: 2026-03-10
+    owner: Service Operations
+    status: active
+    grounding: true
+
+# Explicit precedence. Conflicts are NEVER resolved by effective date: POL-CRD-011 is
+# newer than POL-CRD-001 yet loses, because CRD-011 itself says CRD-001 prevails.
+# A conflict is raised when any listed chunk from either side is retrieved, so the
+# losing text can never be cited without the winning rule alongside it.
+precedence:
+  - topic: limit_increase_spacing
+    winner_doc: POL-CRD-001
+    winner_chunks: ["POL-CRD-001#s3.4"]
+    loser_doc: POL-CRD-011
+    loser_chunks: ["POL-CRD-011#doc"]
+    basis: >-
+      POL-CRD-011 states a further increase may be considered 3 months after a previous
+      one, but also states that POL-CRD-001 Section 3 (6 months) prevails until CRD-011
+      is next revised.
+
+  - topic: thin_file_maximum_increase
+    winner_doc: POL-CRD-003
+    winner_chunks: ["POL-CRD-003#s5"]
+    loser_doc: POL-CRD-001
+    loser_chunks: ["POL-CRD-001#s2"]
+    basis: >-
+      POL-CRD-003 Section 5 caps thin-file increases at 1.25x "regardless of Section 2
+      of POL-CRD-001".

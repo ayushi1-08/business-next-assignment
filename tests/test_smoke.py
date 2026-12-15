@@ -26,6 +26,10 @@ MODULES = [
     "agent.llm",
     "agent.errors",
     "tools",
+    "agent.corpus",
+    "agent.ingest",
+    "agent.query",
+    "scripts.search",
     "tools.account_tools",
     "tools.failures",
     "tools.routing",
@@ -71,6 +75,6 @@ def test_bad_setting_fails_loudly() -> None:
         load_settings({"LLM_PROVIDER": "openai"})
 
 
-def test_manifest_placeholder_is_valid_yaml() -> None:
-    manifest = yaml.safe_load((REPO_ROOT / "corpus" / "manifest.yaml").read_text())
-    assert manifest == {"documents": []}
+def test_manifest_is_valid_yaml() -> None:
+    manifest = yaml.safe_load((REPO_ROOT / "corpus" / "manifest.yaml").read_text(encoding="utf-8"))
+    assert len(manifest["documents"]) == 12
