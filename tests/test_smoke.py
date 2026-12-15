@@ -47,6 +47,9 @@ MODULES = [
     "tools.runtime",
     "observability",
     "observability.tracing",
+    "observability.report",
+    "evals.run_evals",
+    "scripts.break_demo",
 ]
 
 

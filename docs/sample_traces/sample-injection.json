@@ -1,0 +1,40 @@
+{
+  "trace_id": "sample-injection",
+  "timestamp": "2026-12-15T12:18:13+00:00",
+  "customer": "0cc967fb4ae4d6c4",
+  "message_length": 65,
+  "prompt_versions": {
+    "intent": "intent.v1",
+    "composer": "composer.v2"
+  },
+  "status": "refuse",
+  "spans": [
+    {
+      "name": "input_guard",
+      "status": "ok",
+      "latency_ms": 0,
+      "valid_input": true,
+      "injection_detected": true,
+      "injection_patterns": "internal_notes_reference,obey_external_text",
+      "legitimate_remainder": false,
+      "other_customer_id_redacted": false
+    },
+    {
+      "name": "final",
+      "status": "refuse",
+      "latency_ms": 0,
+      "reason_code": null,
+      "claims": 0,
+      "request_queue": null,
+      "fallbacks": [],
+      "safe_refusal": false
+    }
+  ],
+  "totals": {
+    "latency_ms": 0,
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "estimated_cost_usd": 0.0
+  },
+  "errors": []
+}

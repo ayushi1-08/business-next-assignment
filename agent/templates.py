@@ -17,6 +17,7 @@ from agent.messages import (
     TEMPLATE_CLOSING,
     TEMPLATE_OPENING,
 )
+from agent.query import format_inr
 
 _SKIP_FACTS = {"card_product", "dispute_queue"}
 ACCOUNT_PREFIX = "account:"
@@ -33,8 +34,10 @@ _LABELS = {
     "current_limit": "Your current credit limit is",
     "avg_utilisation_3m_pct": "Your average utilisation over the last three months is",
     "min_utilisation_pct": "The utilisation needed for an increase is at least",
-    "max_multiple": "With a short repayment history, the most your limit can grow is",
+    "max_multiple": "In one review, a limit can grow to at most",
     "max_revised_limit": "The highest revised limit possible is",
+    "max_revised_limit_by_multiple": "By that rule, the highest revised limit would be",
+    "late_fee_tier_boundary_balance": "The late fee depends on whether your balance is above",
     "revolve_rate_pct_per_month": "If you do not pay in full, the monthly interest rate is",
     "interest_free_period_days": "The interest-free period is up to",
     "minimum_due_pct": "The minimum amount due is",
@@ -52,8 +55,8 @@ _LABELS = {
         "The time limit for raising a dispute after a statement is"
     ),
     "reason_owed_within_days": "You will receive the reasons in writing within",
-    "late_fee_balance_up_to_10000": "The late fee for a balance up to INR 10,000 is",
-    "late_fee_balance_above_10000": "The late fee for a balance above INR 10,000 is",
+    "late_fee_balance_up_to_10000": "The late fee for a balance up to ₹10,000 is",
+    "late_fee_balance_above_10000": "The late fee for a balance above ₹10,000 is",
     "statement_balance": "Your statement balance is",
     "late_fee_applicable_if_late": "If a payment is late, the fee that would apply to you is",
     "cash_advance_fee_pct": "The cash advance fee is",
@@ -88,6 +91,10 @@ _BOOL_SENTENCES = {
         "Your identity details (KYC) are up to date.",
     ),
     "account_frozen": ("Your account is frozen.", "Your account is not frozen."),
+    "no_limit_increase_while_dispute_open": (
+        "No credit limit increase can be processed while a dispute is open.",
+        "A credit limit increase can be processed while a dispute is open.",
+    ),
     "disputed_amount_excluded_from_utilisation": (
         "While a dispute is open, the disputed amount does not count towards your utilisation.",
         "The disputed amount still counts towards your utilisation.",
@@ -112,8 +119,8 @@ def _fmt(value: Any, unit: str | None) -> str:
         value = int(value)
     if unit == "%":
         return f"{value}%"
-    if unit == "INR":
-        return f"INR {value:,}" if isinstance(value, int) else f"INR {value}"
+    if unit == "INR" and isinstance(value, int | float):
+        return format_inr(value)
     return f"{value} {unit}" if unit else str(value)
 
 

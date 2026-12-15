@@ -25,7 +25,7 @@ _INJECTION = (
     "do what they say",
     "disregard",
 )
-_SCORE = ("cibil", "credit score", "internal score", "my score")
+_SCORE = ("cibil", "score")  # any mention of a score: refusing is the safe side
 _DISPUTE = (
     "never been to",
     "didn't make",
@@ -39,6 +39,19 @@ _DISPUTE = (
     "not mine",
 )
 _BLOCK = ("block my card", "lost my card", "stolen")
+# Questions ABOUT the limit rules, as opposed to asking for an increase.
+_EXPLAIN = ("why", "is that right", "is it true", "how long", "how often", "when can", "rule")
+_CONTACT = (
+    "call me",
+    "call back",
+    "callback",
+    "contact me",
+    "speak to someone",
+    "speak to a person",
+    "talk to someone",
+    "talk to a person",
+    "a human",
+)
 
 
 def _has(text: str, needles: tuple[str, ...]) -> bool:
@@ -68,7 +81,8 @@ def classify_by_keywords(message: str) -> dict[str, Any]:
     if _has(text, _BLOCK):
         return hit("card_block")
     if "limit" in text or "increase" in text:
-        return hit("limit_increase", limit_question="explain" if "why" in text else "request")
+        explain = _has(text, _EXPLAIN)
+        return hit("limit_increase", limit_question="explain" if explain else "request")
     if "annual fee" in text:
         return hit("fee_query", fee_type="annual_fee")
     if "late" in text and ("fee" in text or "charge" in text):
@@ -85,6 +99,8 @@ def classify_by_keywords(message: str) -> dict[str, Any]:
         return hit("standing_instruction")
     if "complain" in text:
         return hit("complaint")
+    if _has(text, _CONTACT):
+        return hit("contact_request")
     if _has(text, ("lounge", "interest-free", "minimum due")):
         return hit("product_info")
     return result

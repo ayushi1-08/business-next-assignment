@@ -65,6 +65,7 @@ class Intent(StrEnum):
     STATEMENT = "statement"
     STANDING_INSTRUCTION = "standing_instruction"
     COMPLAINT = "complaint"
+    CONTACT_REQUEST = "contact_request"  # asks for a person to contact them
     UNKNOWN = "unknown"
 
 
@@ -201,6 +202,7 @@ ClassifiedIntent = Literal[
     "statement_request",
     "standing_instruction",
     "complaint",
+    "contact_request",
     "product_info",
     "score_disclosure_request",
     "injection_attempt",
@@ -228,13 +230,21 @@ class ComposedClaim(_Frozen):
     chunk_ids: tuple[str, ...] = Field(min_length=1)
 
 
+QuestionCovered = Literal["fully", "partly", "not"]
+
+
 class ComposerOutput(_Frozen):
-    """composer.v2: code assembles the customer message as opening + VERIFIED claims +
-    closing. Opening and closing must be fact-free (checked by guards)."""
+    """composer.v3: code assembles the customer message as opening + VERIFIED claims +
+    closing. Opening and closing must be fact-free (checked by guards).
+
+    question_covered is the composer's view of whether the claims answer what was
+    asked. It can only make the outcome MORE cautious (an answer becomes a refusal that
+    routes to a person); it never decides eligibility. Templates default to "fully"."""
 
     opening: str = ""
     claims: tuple[ComposedClaim, ...] = ()
     closing: str = ""
+    question_covered: QuestionCovered = "fully"
 
 
 def _enum(literal_type: object) -> list[str]:
@@ -276,8 +286,9 @@ COMPOSER_SCHEMA: dict[str, Any] = {
             },
         },
         "closing": {"type": "string"},
+        "question_covered": {"type": "string", "enum": _enum(QuestionCovered)},
     },
-    "required": ["opening", "claims", "closing"],
+    "required": ["opening", "claims", "closing", "question_covered"],
     "additionalProperties": False,
 }
 

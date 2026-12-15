@@ -67,6 +67,25 @@ def normalise_numbers(text: str) -> str:
     return _LAKH_CRORE.sub(_expand, text)
 
 
+def format_inr(amount: float) -> str:
+    """Indian digit grouping with the rupee sign: 162000 -> "₹1,62,000". The one place
+    amounts are formatted for customers, so templates and the LLM's `display` values
+    agree, and normalise_numbers() reads them back to the same digits."""
+    if isinstance(amount, float) and not amount.is_integer():
+        whole, _, paise = f"{amount:.2f}".partition(".")
+        return f"{format_inr(int(whole))}.{paise}"
+    digits = str(int(abs(amount)))
+    head, tail = digits[:-3], digits[-3:]
+    groups = []
+    while len(head) > 2:
+        groups.insert(0, head[-2:])
+        head = head[:-2]
+    if head:
+        groups.insert(0, head)
+    sign = "-" if amount < 0 else ""
+    return sign + "₹" + ",".join([*groups, tail])
+
+
 def expand_synonyms(text: str) -> str:
     """Append the canonical policy phrase for each synonym found (whole words only)."""
     additions = [

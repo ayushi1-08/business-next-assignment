@@ -103,6 +103,7 @@ class ResilientTools:
         self._rng = rng or random.Random()
         self._ledger: dict[tuple[str, str, str], dict[str, Any]] = {}
         self.attempts: list[str] = []  # "ok" / "timeout" / "circuit_open", for the audit
+        self.last_request_deduplicated = False  # for the trace
 
     def get_account_state(self, customer_id: str) -> dict[str, Any]:
         for attempt in range(self._retry.retries + 1):
@@ -126,7 +127,8 @@ class ResilientTools:
 
     def raise_service_request(self, customer_id: str, category: str, summary: str) -> dict:
         key = (customer_id, category, summary)
-        if key in self._ledger:
+        self.last_request_deduplicated = key in self._ledger
+        if self.last_request_deduplicated:
             return self._ledger[key]
         try:
             result = self._tools.raise_service_request(customer_id, category, summary)

@@ -37,6 +37,7 @@ from agent.pipeline import Agent
 from agent.resilience import CircuitBreaker
 from agent.retrieval import HybridRetriever, build_retriever
 from agent.schema import AgentResponse
+from observability.tracing import TraceWriter
 from tools.account_tools import load_accounts
 from tools.runtime import ToolRuntime, build_tool_runtime
 
@@ -74,6 +75,7 @@ class ChatService:
         self.retriever: HybridRetriever = build_retriever(use_embeddings=True)
         self.tools: ToolRuntime = build_tool_runtime(settings)
         self.breaker = CircuitBreaker()
+        self.trace_writer: TraceWriter | None = TraceWriter(settings.trace_dir)
         accounts = load_accounts(settings.data_dir / "accounts.json")
         self.customer_ids = sorted(accounts)
         self._names = {cid: acc["name"] for cid, acc in accounts.items()}
@@ -88,6 +90,7 @@ class ChatService:
                 self.retriever,
                 customer_names=self._names,
                 breaker=self.breaker,
+                trace_writer=self.trace_writer,
             )
         return self._agents[customer_id]
 

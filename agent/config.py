@@ -40,6 +40,12 @@ class Settings(BaseModel):
     tool_timeout_seed: int = 0
     data_dir: Path = REPO_ROOT / "data"
     trace_dir: Path = REPO_ROOT / "traces"
+    # Off by default: traces store message length only. When on, the message text is
+    # stored with known customer names redacted. For local debugging, never production.
+    debug_trace_payloads: bool = False
+    # USD per million tokens, for the cost estimate in traces (defaults: Claude Opus 5.5).
+    price_input_per_mtok: float = 4.0
+    price_output_per_mtok: float = 20.0
 
 
 _ENV_TO_FIELD = {
@@ -50,6 +56,9 @@ _ENV_TO_FIELD = {
     "TOOL_TIMEOUT_SEED": "tool_timeout_seed",
     "DATA_DIR": "data_dir",
     "TRACE_DIR": "trace_dir",
+    "DEBUG_TRACE_PAYLOADS": "debug_trace_payloads",
+    "PRICE_INPUT_PER_MTOK": "price_input_per_mtok",
+    "PRICE_OUTPUT_PER_MTOK": "price_output_per_mtok",
 }
 
 

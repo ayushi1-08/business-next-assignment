@@ -1,0 +1,119 @@
+{
+  "trace_id": "sample-refusal",
+  "timestamp": "2026-12-15T12:18:09+00:00",
+  "customer": "54d97c3b1d83e7b3",
+  "message_length": 44,
+  "prompt_versions": {
+    "intent": "intent.v1",
+    "composer": "composer.v2"
+  },
+  "status": "refuse",
+  "spans": [
+    {
+      "name": "input_guard",
+      "status": "ok",
+      "latency_ms": 0,
+      "valid_input": true,
+      "injection_detected": false,
+      "injection_patterns": null,
+      "legitimate_remainder": true,
+      "other_customer_id_redacted": false
+    },
+    {
+      "name": "intent",
+      "status": "ok",
+      "latency_ms": 1369,
+      "model": "claude-opus-5-5",
+      "input_tokens": 1359,
+      "output_tokens": 47,
+      "llm_latency_ms": 1369,
+      "classifier": "llm",
+      "intent": "product_info",
+      "confidence": 0.85
+    },
+    {
+      "name": "tool_get_account_state",
+      "status": "ok",
+      "latency_ms": 0,
+      "attempts": 1,
+      "attempt_results": [
+        "ok"
+      ],
+      "timeouts": 0,
+      "circuit": "closed"
+    },
+    {
+      "name": "rules",
+      "status": "ok",
+      "latency_ms": 0,
+      "intent": "product_terms",
+      "outcome": "info_only",
+      "reason_code": null,
+      "reason_flags": [],
+      "hidden_reasons": 0,
+      "unverifiable": [],
+      "conflicts": [],
+      "route": null,
+      "raise_request": false
+    },
+    {
+      "name": "retrieval",
+      "status": "ok",
+      "latency_ms": 18,
+      "retriever": "hybrid",
+      "degraded_reason": null,
+      "no_evidence": true,
+      "top": [],
+      "quarantined_excluded": [
+        "POL-OPS-012#doc.4"
+      ]
+    },
+    {
+      "name": "composer",
+      "status": "ok",
+      "latency_ms": 1681,
+      "purpose": "first",
+      "mode": "llm",
+      "call": 1,
+      "model": "claude-opus-5-5",
+      "input_tokens": 1783,
+      "output_tokens": 77,
+      "llm_latency_ms": 1681
+    },
+    {
+      "name": "guards",
+      "status": "ok",
+      "latency_ms": 0,
+      "passed": true,
+      "claims_kept": 0,
+      "claims_dropped": [],
+      "fired": []
+    },
+    {
+      "name": "tool_raise_service_request",
+      "status": "ok",
+      "latency_ms": 0,
+      "queue": "GENERAL",
+      "created": true,
+      "request_id": "SR-000001",
+      "deduplicated": false
+    },
+    {
+      "name": "final",
+      "status": "refuse",
+      "latency_ms": 0,
+      "reason_code": null,
+      "claims": 0,
+      "request_queue": "GENERAL",
+      "fallbacks": [],
+      "safe_refusal": false
+    }
+  ],
+  "totals": {
+    "latency_ms": 3070,
+    "input_tokens": 3142,
+    "output_tokens": 124,
+    "estimated_cost_usd": 0.015048
+  },
+  "errors": []
+}

@@ -25,6 +25,7 @@ class OfflineService(web_app.ChatService):
         accounts = load_accounts(SETTINGS.data_dir / "accounts.json")
         self.tools = ToolRuntime(AccountTools(accounts, NeverFail(), sleep=lambda _s: None))
         self.breaker = web_app.CircuitBreaker()
+        self.trace_writer = None  # tests keep traces in memory
         self.customer_ids = sorted(accounts)
         self._names = {cid: acc["name"] for cid, acc in accounts.items()}
         self._agents = {}

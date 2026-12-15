@@ -134,6 +134,8 @@ INTENT_QUEUE: dict[Intent, Queue] = {
     Intent.LIMIT_INCREASE_EXPLAIN: "CREDIT_OPS",
     Intent.STANDING_INSTRUCTION: "PAYMENTS",
     Intent.COMPLAINT: "COMPLAINTS",
+    # POL-SVC-006 has no callback queue; a request to speak to someone goes to GENERAL.
+    Intent.CONTACT_REQUEST: "GENERAL",
     Intent.UNKNOWN: "GENERAL",
 }
 MIN_INTENT_CONFIDENCE = 0.6  # below this the classifier's intent is not trusted
@@ -340,9 +342,16 @@ def _decline_decision(
 
     flags = {r.flag for r in declines}
     if "open_dispute" in flags:
-        facts.append(
-            Fact(name="open_dispute", value=True, source="account", clause=C_DECLINE_DISPUTE)
-        )
+        facts += [
+            Fact(name="open_dispute", value=True, source="account", clause=C_DECLINE_DISPUTE),
+            # SVC-005 states the same bar from the dispute side; both are the grounding.
+            Fact(
+                name="no_limit_increase_while_dispute_open",
+                value=True,
+                source="policy",
+                clause=C_DISPUTE,
+            ),
+        ]
     if "recent_limit_increase" in flags:
         _, bar_lifts = recent_increase(account, as_of)
         facts += [
@@ -365,15 +374,7 @@ def _decline_decision(
                 clause=C_DECLINE_RECENT,
             ),
         ]
-        conflicts.append(
-            ConflictNote(
-                topic="limit_increase_spacing",
-                winner_clause=C_DECLINE_RECENT,
-                loser_clause=C_REVIEW_CYCLE,
-                note="POL-CRD-011 mentions 3 months, but it states that POL-CRD-001 s.3 "
-                "(6 months) prevails until it is revised; 6 months applies.",
-            )
-        )
+        conflicts.append(SPACING_CONFLICT)
         hints.append("explain_6_month_rule_prevails_over_3_month_note")
     if "kyc_overdue" in flags:
         facts += [
@@ -416,6 +417,19 @@ def _decline_decision(
     )
 
 
+# The CRD-011 vs CRD-001 spacing conflict. Attached to EVERY limit decision that applies
+# the spacing rule (a recent-increase decline, and the eligibility path where the rule is
+# checked and passes), so a customer asking "can I ask again after 3 months?" gets the
+# conflict surfaced even when they have no recent increase.
+SPACING_CONFLICT = ConflictNote(
+    topic="limit_increase_spacing",
+    winner_clause=C_DECLINE_RECENT,
+    loser_clause=C_REVIEW_CYCLE,
+    note="Another of our documents mentions 3 months, but it says the 6-month rule in our "
+    "main limit policy applies until it is revised, so 6 months applies.",
+)
+
+
 # --- B. eligibility (only when no mandatory decline applies) ------------------------
 
 
@@ -435,6 +449,14 @@ def _eligibility_decision(account: AccountState, intent: Intent, as_of: date) ->
             unit="%",
             source="policy",
             clause=C_ELIGIBILITY,
+        ),
+        # Reaching this path means the spacing rule was checked and passed.
+        Fact(
+            name="limit_increase_spacing_months",
+            value=LIMIT_SPACING_MONTHS,
+            unit="months",
+            source="policy",
+            clause=C_DECLINE_RECENT,
         ),
     ]
     unverifiable = list(_always_unverifiable())
@@ -558,6 +580,7 @@ def _eligibility_decision(account: AccountState, intent: Intent, as_of: date) ->
         reasons=tuple(reasons),
         facts=tuple(facts),
         unverifiable=tuple(unverifiable),
+        conflicts=(SPACING_CONFLICT,),
         hints=tuple(hints),
         flags=_base_flags(account, False, human_referral=raise_request),
         route=route,
@@ -614,6 +637,15 @@ def annual_fee_facts(account: AccountState) -> tuple[Fact, ...]:
 def late_fee_facts(account: AccountState) -> tuple[Fact, ...]:
     low_tier = account.statement_balance <= LATE_FEE_TIER_LIMIT
     return (
+        # The boundary itself is a fact so a reply comparing the balance with it
+        # ("10,001 is above 10,000") can be verified, not only the two fee amounts.
+        Fact(
+            name="late_fee_tier_boundary_balance",
+            value=LATE_FEE_TIER_LIMIT,
+            unit="INR",
+            source="policy",
+            clause=C_LATE_LOW,
+        ),
         Fact(
             name="late_fee_balance_up_to_10000",
             value=LATE_FEE_LOW,
@@ -858,7 +890,12 @@ def decide(
 
     # Service routing intents and UNKNOWN: route and raise, nothing to decide.
     route = route_for(intent)
-    hints = ("route_to_human_unclear_intent",) if route.queue == "GENERAL" else ()
+    if intent is Intent.CONTACT_REQUEST:
+        hints: tuple[str, ...] = ("customer_asked_to_be_contacted",)
+    elif route.queue == "GENERAL":
+        hints = ("route_to_human_unclear_intent",)
+    else:
+        hints = ()
     return _decision(
         account,
         intent,
@@ -895,6 +932,7 @@ POLICY_ONLY_INTENTS = frozenset(
         Intent.STATEMENT,
         Intent.STANDING_INSTRUCTION,
         Intent.COMPLAINT,
+        Intent.CONTACT_REQUEST,
         Intent.UNKNOWN,
     }
 )

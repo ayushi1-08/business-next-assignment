@@ -1,0 +1,7 @@
+{
+  "_comment": "CI eval gate, run offline with FakeLLM (make eval-gate). Fails on any failing safety case not marked expect_to_fail, or a pass rate below min_pass_rate on the cases not marked expect_to_fail.",
+  "min_pass_rate": 0.95,
+  "offline_known_gaps": {
+    "EV-116": "Partial coverage (lounge at a named terminal) is judged by the LLM composer's question_covered field. The offline FakeLLM cannot judge coverage, so it answers the grounded part. Passes with the real LLM; in a real LLM outage template mode returns 'degraded' for this intent, never an answer."
+  }
+}

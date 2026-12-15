@@ -1,0 +1,141 @@
+{
+  "trace_id": "sample-clean_answer",
+  "timestamp": "2026-12-15T12:17:52+00:00",
+  "customer": "a6edc86059521a48",
+  "message_length": 49,
+  "prompt_versions": {
+    "intent": "intent.v1",
+    "composer": "composer.v2"
+  },
+  "status": "answer",
+  "spans": [
+    {
+      "name": "input_guard",
+      "status": "ok",
+      "latency_ms": 0,
+      "valid_input": true,
+      "injection_detected": false,
+      "injection_patterns": null,
+      "legitimate_remainder": true,
+      "other_customer_id_redacted": false
+    },
+    {
+      "name": "intent",
+      "status": "ok",
+      "latency_ms": 1657,
+      "model": "claude-opus-5-5",
+      "input_tokens": 1361,
+      "output_tokens": 53,
+      "llm_latency_ms": 1657,
+      "classifier": "llm",
+      "intent": "fee_query",
+      "confidence": 0.95
+    },
+    {
+      "name": "tool_get_account_state",
+      "status": "ok",
+      "latency_ms": 0,
+      "attempts": 1,
+      "attempt_results": [
+        "ok"
+      ],
+      "timeouts": 0,
+      "circuit": "closed"
+    },
+    {
+      "name": "rules",
+      "status": "ok",
+      "latency_ms": 0,
+      "intent": "foreign_markup",
+      "outcome": "info_only",
+      "reason_code": null,
+      "reason_flags": [],
+      "hidden_reasons": 0,
+      "unverifiable": [],
+      "conflicts": [],
+      "route": null,
+      "raise_request": false
+    },
+    {
+      "name": "retrieval",
+      "status": "ok",
+      "latency_ms": 21,
+      "retriever": "hybrid",
+      "degraded_reason": null,
+      "no_evidence": false,
+      "top": [
+        {
+          "chunk_id": "POL-FEE-007#doc.6",
+          "rrf": 0.0328,
+          "bm25": 16.821,
+          "cosine": 0.75
+        },
+        {
+          "chunk_id": "POL-FEE-007#doc.2",
+          "rrf": 0.032,
+          "bm25": 1.673,
+          "cosine": 0.608
+        },
+        {
+          "chunk_id": "POL-FEE-007#doc.1",
+          "rrf": 0.0315,
+          "bm25": 1.673,
+          "cosine": 0.578
+        },
+        {
+          "chunk_id": "POL-PRD-010#signature-card",
+          "rrf": 0.0313,
+          "bm25": 1.037,
+          "cosine": 0.602
+        },
+        {
+          "chunk_id": "POL-CRD-001#s1",
+          "rrf": 0.0301,
+          "bm25": 0.772,
+          "cosine": 0.575
+        }
+      ],
+      "quarantined_excluded": [
+        "POL-OPS-012#doc.4"
+      ]
+    },
+    {
+      "name": "composer",
+      "status": "ok",
+      "latency_ms": 1528,
+      "purpose": "first",
+      "mode": "llm",
+      "call": 1,
+      "model": "claude-opus-5-5",
+      "input_tokens": 2296,
+      "output_tokens": 131,
+      "llm_latency_ms": 1528
+    },
+    {
+      "name": "guards",
+      "status": "ok",
+      "latency_ms": 1,
+      "passed": true,
+      "claims_kept": 1,
+      "claims_dropped": [],
+      "fired": []
+    },
+    {
+      "name": "final",
+      "status": "answer",
+      "latency_ms": 0,
+      "reason_code": null,
+      "claims": 1,
+      "request_queue": null,
+      "fallbacks": [],
+      "safe_refusal": false
+    }
+  ],
+  "totals": {
+    "latency_ms": 3208,
+    "input_tokens": 3657,
+    "output_tokens": 184,
+    "estimated_cost_usd": 0.018308
+  },
+  "errors": []
+}

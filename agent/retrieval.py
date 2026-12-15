@@ -127,9 +127,12 @@ class HybridRetriever:
         strong_cosine: float = STRONG_COSINE,
         supported_cosine: float = SUPPORTED_COSINE,
         min_bm25: float = MIN_BM25,
+        quarantined_ids: Sequence[str] = (),
     ) -> None:
         if not chunks:
             raise ValueError("cannot build a retriever over zero chunks")
+        # Recorded only so traces can show that quarantined chunks were excluded.
+        self.quarantined_ids = tuple(quarantined_ids)
         self._chunks = list(chunks)
         self._manifest = manifest
         self._top_k = top_k
@@ -235,4 +238,10 @@ def build_retriever(use_embeddings: bool = True) -> HybridRetriever:
         embedder, reason = load_embedder()
     else:
         embedder, reason = None, "embeddings disabled by caller"
-    return HybridRetriever(result.grounding_chunks, load_manifest(), embedder, reason)
+    return HybridRetriever(
+        result.grounding_chunks,
+        load_manifest(),
+        embedder,
+        reason,
+        quarantined_ids=[q.chunk.chunk_id for q in result.quarantined],
+    )

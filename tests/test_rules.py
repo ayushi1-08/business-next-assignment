@@ -431,6 +431,7 @@ def test_every_cited_clause_is_an_indexed_chunk() -> None:
 
 # Boolean policy facts are checked by the phrase that establishes them.
 BOOL_FACT_PHRASES = {
+    "no_limit_increase_while_dispute_open": "no credit limit increase may be processed",
     "account_frozen": "not frozen",
     "credit_officer_referral_required": "referred to a credit officer",
     "goodwill_reversal_needs_supervisor_approval": "supervisor approval",

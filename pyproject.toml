@@ -30,7 +30,7 @@ dev = [
 ]
 
 [tool.setuptools]
-packages = ["agent", "tools", "observability", "web"]
+packages = ["agent", "tools", "observability", "web", "evals"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

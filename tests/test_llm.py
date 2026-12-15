@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from agent.config import load_settings
 from agent.errors import ConfigError, LLMUnavailable
 from agent.llm import AnthropicClient, build_llm
+from agent.pipeline import COMPOSER_PROMPT, INTENT_PROMPT
 from agent.prompts import load_prompt
 from agent.schema import (
     COMPOSER_SCHEMA,
@@ -84,14 +85,20 @@ def test_prompts_load_by_name_and_version(name: str) -> None:
     assert len(load_prompt(name, "v1")) > 200
 
 
+def test_old_prompt_versions_are_kept() -> None:
+    # A version bump adds a file; old versions stay so behaviour changes can be diffed.
+    for name, version in (("intent", "v1"), ("composer", "v1"), ("composer", "v2")):
+        assert load_prompt(name, version)
+
+
 def test_intent_prompt_lists_every_intent() -> None:
-    prompt = load_prompt("intent", "v1")
+    prompt = load_prompt(*INTENT_PROMPT)
     for intent in INTENT_SCHEMA["properties"]["intent"]["enum"]:
         assert f"- {intent}:" in prompt
 
 
 def test_composer_prompt_has_core_rules() -> None:
-    prompt = load_prompt("composer", "v2").lower()
+    prompt = load_prompt(*COMPOSER_PROMPT).lower()
     for phrase in (
         "only the facts",
         "chunk_id",

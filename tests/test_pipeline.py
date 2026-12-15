@@ -50,12 +50,12 @@ def make_agent(
 ):
     tools = tools or SpyRuntime(policy)
     llm = llm or FakeLLM()
+    agent_kwargs.setdefault("trace_id_factory", lambda: "trace-test")
     agent = Agent(
         SETTINGS,
         llm,
         tools,
         retriever or RETRIEVER,
-        trace_id_factory=lambda: "trace-test",
         customer_names={cid: acc["name"] for cid, acc in ACCOUNTS.items()},
         sleep=lambda _s: None,  # no real backoff waits in tests
         **agent_kwargs,

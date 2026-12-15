@@ -232,6 +232,10 @@ def test_score_value_and_presented_score_caught() -> None:
         "We've increased your limit.",
         "Your request has been actioned.",
         "Good news: your limit has been raised.",
+        # Negation elsewhere in the sentence must not hide a real approval.
+        "We couldn't wait, so your limit has been approved.",
+        "No problem: your increase has been approved.",
+        "Your increase was approved in the last hour.",
     ],
 )
 def test_approval_language_caught(text: str) -> None:
@@ -240,6 +244,19 @@ def test_approval_language_caught(text: str) -> None:
 
 def test_refusal_wording_is_not_approval() -> None:
     assert guard_no_approval_language("Limit increases can't be approved in this chat.").passed
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Live false positives from the Phase 9 eval run.
+        "No increase has been processed on your account.",
+        "A request must be declined if a limit increase was approved in the preceding 6 months.",
+        "If an increase was approved within the last six months, another cannot be processed.",
+    ],
+)
+def test_negations_and_policy_conditions_are_not_approval(text: str) -> None:
+    assert guard_no_approval_language(text).passed
 
 
 def test_sales_only_blocked_when_suppressed() -> None:

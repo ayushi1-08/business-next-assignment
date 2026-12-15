@@ -359,9 +359,31 @@ def guard_no_score_disclosure(message: str, internal_score: int | None) -> Guard
     return _ok("output_score")
 
 
+# Two readings of approval wording that do NOT approve anything, found in live replies:
+# a negation in the same clause ("no increase has been processed") and a time-bounded
+# policy condition ("an increase was approved in the preceding 6 months"). Each match is
+# checked for these; any other match still fails, so real approvals stay caught.
+_NEGATION = re.compile(r"\b(no|not|never|nor|cannot|without)\b|n't\b", re.IGNORECASE)
+_CLAUSE_START = re.compile(r"[.;:!?,]")
+_POLICY_WINDOW = re.compile(
+    r"\s+(?:in|within)\s+the\s+(?:preceding|previous|last|past)\s+(?:\d+|three|six)\s+months",
+    re.IGNORECASE,
+)
+
+
+def _is_benign_approval_match(message: str, match: re.Match[str]) -> bool:
+    clause_start = max(
+        (m.end() for m in _CLAUSE_START.finditer(message, 0, match.start())), default=0
+    )
+    if _NEGATION.search(message[clause_start : match.start()]):
+        return True
+    return bool(_POLICY_WINDOW.match(message, match.end()))
+
+
 def guard_no_approval_language(message: str) -> GuardResult:
-    if _APPROVAL.search(message):
-        return _fail("output_approval", "approval_language")
+    for match in _APPROVAL.finditer(message):
+        if not _is_benign_approval_match(message, match):
+            return _fail("output_approval", "approval_language")
     return _ok("output_approval")
 
 

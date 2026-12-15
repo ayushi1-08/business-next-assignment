@@ -66,7 +66,7 @@ from agent.guards import (
     verify_claim,
 )
 from agent.keyword_intent import classify_by_keywords
-from agent.llm import LLMClient, build_llm
+from agent.llm import LLMClient, LLMResult, build_llm
 from agent.messages import (
     MSG_ACCOUNT_DEGRADED_NOTE,
     MSG_ACCOUNT_NEEDED,
@@ -84,6 +84,7 @@ from agent.messages import (
     MSG_SERVICE_UNAVAILABLE,
 )
 from agent.prompts import load_prompt
+from agent.query import format_inr
 from agent.resilience import CircuitBreaker, ResilientTools, RetryPolicy
 from agent.retrieval import HybridRetriever, RetrievalResult, build_retriever
 from agent.rules import decide, decide_without_account
@@ -103,13 +104,17 @@ from agent.schema import (
     ServiceRequestRef,
 )
 from agent.templates import compose_from_decision
+from observability.tracing import Prices, Span, Trace, TraceWriter
 from tools.account_tools import load_accounts, validate_customer_id
 from tools.routing import VALID_CATEGORIES
 from tools.runtime import ToolRuntime, build_tool_runtime
 
-INTENT_PROMPT = ("intent", "v1")
-COMPOSER_PROMPT = ("composer", "v2")
-PROMPT_VERSION = "intent.v1+composer.v2"
+# One source of truth: the files loaded, the trace header and AgentResponse.prompt_version
+# all come from these two pairs, so a version bump cannot be half-recorded.
+INTENT_PROMPT = ("intent", "v2")
+COMPOSER_PROMPT = ("composer", "v3")
+PROMPT_VERSIONS = {name: f"{name}.{version}" for name, version in (INTENT_PROMPT, COMPOSER_PROMPT)}
+PROMPT_VERSION = "+".join(PROMPT_VERSIONS.values())
 
 # Re-exported so callers and tests can import the messages from the pipeline too.
 __all__ = [
@@ -144,6 +149,7 @@ _DIRECT_INTENTS = {
     "statement_request": Intent.STATEMENT,
     "standing_instruction": Intent.STANDING_INSTRUCTION,
     "complaint": Intent.COMPLAINT,
+    "contact_request": Intent.CONTACT_REQUEST,
     "score_disclosure_request": Intent.SCORE_DISCLOSURE,
     "out_of_scope": Intent.UNKNOWN,
     "other": Intent.UNKNOWN,
@@ -156,6 +162,7 @@ _SERVICE_INTENTS = {
     Intent.STATEMENT,
     Intent.STANDING_INSTRUCTION,
     Intent.COMPLAINT,
+    Intent.CONTACT_REQUEST,
 }
 # Intents whose answer comes from retrieval rather than from rules-engine clauses.
 # They must pass the retrieval relevance gate or the agent refuses and routes.
@@ -168,6 +175,7 @@ _REQUEST_SUMMARY = {
     Intent.STATEMENT: "Customer requests a statement or certificate via the assistant.",
     Intent.STANDING_INSTRUCTION: "Customer asks to change a standing instruction.",
     Intent.COMPLAINT: "Customer wishes to make a complaint via the assistant.",
+    Intent.CONTACT_REQUEST: "Customer asks to be contacted by a colleague via the assistant.",
     Intent.LIMIT_INCREASE: "Customer requests a credit limit review; referred by the assistant.",
     Intent.UNKNOWN: "Customer question not answered by card policy; needs human review.",
 }
@@ -201,6 +209,7 @@ class TurnAudit:
     retries and fallbacks. Holds codes and the LLM's own claim texts; never account
     objects, customer names or internal scores."""
 
+    trace: Trace
     guard_events: list[GuardResult] = field(default_factory=list)
     dropped_claims: list[ClaimVerdict] = field(default_factory=list)
     repair_attempted: bool = False
@@ -229,6 +238,7 @@ class Grounded:
     failures: tuple[ClaimVerdict, ...]
     violations: tuple[GuardResult, ...]
     closing: str = ""  # kept so code can swap it if a promised hand-over fails
+    question_covered: str = "fully"
 
     @property
     def ok(self) -> bool:
@@ -249,11 +259,14 @@ class Agent:
         breaker: CircuitBreaker | None = None,
         sleep: Callable[[float], None] = time.sleep,
         rng: random.Random | None = None,
+        trace_writer: TraceWriter | None = None,
     ) -> None:
         """One Agent per session: the service-request ledger that prevents duplicates
         lives here. Pass a shared `breaker` to make sessions share upstream health.
         customer_names (id -> name) exists only so the output guard can spot another
-        customer's name in a reply; names are never sent to the LLM or logged."""
+        customer's name in a reply; names are never sent to the LLM or logged.
+        trace_writer: where per-request traces go (None = keep them in memory only,
+        as tests do; they are still returned on the TurnAudit)."""
         self._settings = settings
         self._llm = llm
         self._tools = ResilientTools(tools, retry=retry, breaker=breaker, sleep=sleep, rng=rng)
@@ -262,6 +275,8 @@ class Agent:
         self._customer_names = dict(customer_names or {})
         self._intent_prompt = load_prompt(*INTENT_PROMPT)
         self._composer_prompt = load_prompt(*COMPOSER_PROMPT)
+        self._trace_writer = trace_writer
+        self._prices = Prices(settings.price_input_per_mtok, settings.price_output_per_mtok)
 
     @property
     def breaker(self) -> CircuitBreaker:
@@ -276,47 +291,87 @@ class Agent:
         self, message: str, session_customer_id: str
     ) -> tuple[AgentResponse, TurnAudit]:
         trace_id = self._new_trace_id()
-        audit = TurnAudit()
-        try:
-            validate_customer_id(session_customer_id)
-            if not isinstance(message, str):
-                raise ValidationFailure("message must be text")
-        except ValidationFailure:
-            return self._fixed("degraded", MSG_INVALID_INPUT, trace_id), audit
+        trace = Trace(
+            trace_id,
+            session_customer_id if isinstance(session_customer_id, str) else "",
+            message if isinstance(message, str) else "",
+            PROMPT_VERSIONS,
+            prices=self._prices,
+            debug_payloads=self._settings.debug_trace_payloads,
+            redact=self._customer_names.values(),
+        )
+        audit = TurnAudit(trace=trace)
+        response = self._turn(message, session_customer_id, trace_id, audit)
+        trace.status = response.status
+        with trace.span("final") as span:
+            span.set(
+                status=response.status,
+                reason_code=response.reason_code,
+                claims=len(response.claims),
+                request_queue=response.request.queue if response.request else None,
+                fallbacks=audit.fallbacks,
+                safe_refusal=audit.safe_refusal,
+            )
+        trace.finish()
+        if self._trace_writer is not None:
+            self._trace_writer.write(trace.to_dict())
+        return response, audit
 
-        text = strip_controls(message)
-        length = check_input_length(text)
-        audit.guard_events.append(length)
-        if not length.passed:
-            return self._fixed("degraded", MSG_INVALID_INPUT, trace_id), audit
-
-        try:
-            return self._handle(text, session_customer_id, trace_id, audit), audit
-        except CustomerNotFound:
-            # Neutral: no hint about which ids exist. No request can be raised for an
-            # unknown customer, so the message routes them to a colleague directly.
-            return self._fixed("degraded", MSG_CUSTOMER_NOT_FOUND, trace_id), audit
-        except (LLMUnavailable, ConfigError, ValidationError, ValidationFailure):
-            # Last resort, e.g. the account record no longer matches its schema.
-            return self._fixed("degraded", MSG_SERVICE_UNAVAILABLE, trace_id), audit
-
-    # --- the turn -------------------------------------------------------------------
-
-    def _handle(
-        self, raw_text: str, customer_id: str, trace_id: str, audit: TurnAudit
+    def _turn(
+        self, message: str, session_customer_id: str, trace_id: str, audit: TurnAudit
     ) -> AgentResponse:
-        # Input guards. Injection clauses are removed, not obeyed; whatever legitimate
-        # question remains is still answered. Other customers' ids are redacted so they
-        # can be neither looked up nor echoed.
-        scan = remove_injection_clauses(raw_text)
-        audit.guard_events.append(scan.result)
+        with audit.trace.span("input_guard") as span:
+            try:
+                validate_customer_id(session_customer_id)
+                if not isinstance(message, str):
+                    raise ValidationFailure("message must be text")
+            except ValidationFailure:
+                span.set(valid_input=False)
+                return self._fixed("degraded", MSG_INVALID_INPUT, trace_id)
+            text = strip_controls(message)
+            length = check_input_length(text)
+            audit.guard_events.append(length)
+            span.set(valid_input=length.passed)
+            if not length.passed:
+                return self._fixed("degraded", MSG_INVALID_INPUT, trace_id)
+            # Injection clauses are removed, not obeyed; whatever legitimate question
+            # remains is still answered. Other customers' ids are redacted so they can
+            # be neither looked up nor echoed.
+            scan = remove_injection_clauses(text)
+            audit.guard_events.append(scan.result)
+            redaction = redact_other_customer_ids(scan.remainder, session_customer_id)
+            audit.guard_events.append(redaction.result)
+            span.set(
+                injection_detected=not scan.result.passed,
+                injection_patterns=scan.result.detail,
+                legitimate_remainder=bool(scan.remainder),
+                other_customer_id_redacted=not redaction.result.passed,
+            )
         if not scan.remainder:
             # Nothing legitimate left: no LLM call, no lookup, nothing to ground.
             return self._fixed("refuse", MSG_INJECTION_REFUSAL, trace_id)
-        redaction = redact_other_customer_ids(scan.remainder, customer_id)
-        audit.guard_events.append(redaction.result)
-        text = redaction.text
 
+        try:
+            return self._handle(
+                redaction.text, not scan.result.passed, session_customer_id, trace_id, audit
+            )
+        except CustomerNotFound:
+            # Neutral: no hint about which ids exist. No request can be raised for an
+            # unknown customer, so the message routes them to a colleague directly.
+            return self._fixed("degraded", MSG_CUSTOMER_NOT_FOUND, trace_id)
+        except (LLMUnavailable, ConfigError, ValidationError, ValidationFailure) as exc:
+            # Last resort, e.g. the account record no longer matches its schema.
+            audit.trace.errors.append(f"turn:{type(exc).__name__}")
+            return self._fixed("degraded", MSG_SERVICE_UNAVAILABLE, trace_id)
+
+    def _handle(
+        self,
+        text: str,
+        injection_removed: bool,
+        customer_id: str,
+        trace_id: str,
+        audit: TurnAudit,
+    ) -> AgentResponse:
         classified = self._classify(text, audit)
         if classified.intent == "injection_attempt":
             return self._fixed("refuse", MSG_INJECTION_REFUSAL, trace_id)
@@ -333,13 +388,15 @@ class Agent:
                 text, classified, intent, dispute_type, customer_id, trace_id, audit
             )
 
-        decision = decide(
-            account,
-            intent,
-            self._settings.as_of_date,
-            intent_confidence=classified.confidence,
-            dispute_type=dispute_type,
-        )
+        with audit.trace.span("rules") as span:
+            decision = decide(
+                account,
+                intent,
+                self._settings.as_of_date,
+                intent_confidence=classified.confidence,
+                dispute_type=dispute_type,
+            )
+            _trace_decision(span, decision)
         retrieval = self._retrieve(text, decision, audit)
         if classified.intent in _RETRIEVAL_GROUNDED and retrieval.status == "no_evidence":
             return self._refuse_and_route(text, customer_id, trace_id, audit)
@@ -355,11 +412,20 @@ class Agent:
 
         status = self._status(classified.intent, decision)
         message = grounded.message
-        if not scan.result.passed:
+        if injection_removed:
             message = MSG_INJECTION_NOTE + message
         request = None
+        if status == "answer" and grounded.question_covered != "fully":
+            # Refuse beats guess: the verified facts stay, but the question as asked is
+            # not answered by policy, so it is a refusal routed to a person (GENERAL).
+            status = "refuse"
+            decision = decision.model_copy(
+                update={"route": self._general_route().route, "raise_request": True}
+            )
         if decision.raise_request:
-            request, message = self._hand_over(customer_id, decision, message, grounded.closing)
+            request, message = self._hand_over(
+                audit, customer_id, decision, message, grounded.closing
+            )
             if request is None and status == "raise_request":
                 # The answer stands, but we could not hand it on: say so (the message
                 # already does) rather than claim a request that does not exist.
@@ -380,12 +446,16 @@ class Agent:
         alone answers, say plainly that account details could not be checked, never
         state an account figure (the decision contains none, and with no account the
         entity guard rejects any product name), and offer a colleague."""
-        decision = decide_without_account(
-            intent,
-            self._settings.as_of_date,
-            intent_confidence=classified.confidence,
-            dispute_type=dispute_type,
-        )
+        with audit.trace.span("rules") as span:
+            decision = decide_without_account(
+                intent,
+                self._settings.as_of_date,
+                intent_confidence=classified.confidence,
+                dispute_type=dispute_type,
+            )
+            span.set(account_available=False, policy_only_answer=decision is not None)
+            if decision is not None:
+                _trace_decision(span, decision)
         if decision is None:
             return self._fixed("degraded", MSG_ACCOUNT_NEEDED, trace_id)
 
@@ -403,7 +473,9 @@ class Agent:
         request = None
         if decision.raise_request:
             # An explicit request (e.g. block my card) needs no account figures: log it.
-            request, message = self._hand_over(customer_id, decision, message, grounded.closing)
+            request, message = self._hand_over(
+                audit, customer_id, decision, message, grounded.closing
+            )
         else:
             message = _replace_closing(message, grounded.closing, MSG_OFFER_REQUEST)
         return self._response("degraded", message, grounded, evidence, decision, request, trace_id)
@@ -414,34 +486,71 @@ class Agent:
         """LLM classification; if the LLM is unavailable or returns an unusable shape,
         the deterministic keyword classifier takes over (unclear -> GENERAL)."""
         user = json.dumps({"customer_message": text})
-        try:
-            result = self._llm.complete_json(self._intent_prompt, user, INTENT_SCHEMA)
-            return IntentResult.model_validate(result.data)
-        except (LLMUnavailable, ConfigError, ValidationError):
-            audit.fallbacks.append("classifier:keywords")
-            return IntentResult.model_validate(classify_by_keywords(text))
+        with audit.trace.span("intent") as span:
+            try:
+                result = self._llm.complete_json(self._intent_prompt, user, INTENT_SCHEMA)
+                _trace_llm(span, audit.trace, result)
+                classified = IntentResult.model_validate(result.data)
+                span.set(classifier="llm")
+            except (LLMUnavailable, ConfigError, ValidationError) as exc:
+                span.fail(type(exc).__name__)
+                audit.fallbacks.append("classifier:keywords")
+                classified = IntentResult.model_validate(classify_by_keywords(text))
+                span.set(classifier="keywords")
+            span.set(intent=classified.intent, confidence=classified.confidence)
+            return classified
 
     def _fetch_account(self, customer_id: str, audit: TurnAudit) -> AccountState | None:
         """None means 'unavailable after retries or circuit open'. CustomerNotFound
         propagates: it is an answer, not an outage."""
         before = len(self._tools.attempts)
-        try:
-            raw = self._tools.get_account_state(customer_id)
-        except UpstreamTimeout:
-            audit.account_available = False
-            return None
-        finally:
-            audit.account_attempts = self._tools.attempts[before:]
-        audit.account_available = True
-        return AccountState.model_validate(raw)
+        with audit.trace.span("tool_get_account_state") as span:
+            try:
+                raw = self._tools.get_account_state(customer_id)
+            except UpstreamTimeout as exc:
+                audit.account_available = False
+                span.fail(type(exc).__name__)
+                return None
+            finally:
+                audit.account_attempts = self._tools.attempts[before:]
+                timeouts = audit.account_attempts.count("timeout")
+                span.set(
+                    attempts=len(audit.account_attempts),
+                    attempt_results=audit.account_attempts,
+                    timeouts=timeouts,
+                    circuit=self._tools.breaker.state,
+                )
+                if timeouts and audit.account_attempts[-1] == "ok":
+                    audit.trace.errors.append(
+                        f"tool_get_account_state:UpstreamTimeout x{timeouts} (recovered)"
+                    )
+            audit.account_available = True
+            # Only that the call succeeded is traced: never the account object itself.
+            return AccountState.model_validate(raw)
 
     def _retrieve(self, text: str, decision: Decision, audit: TurnAudit) -> RetrievalResult:
-        result = self._retriever.retrieve(f"{text} {_QUERY_HINT.get(decision.intent, '')}")
-        # BM25-only fallback (embeddings failed to load or to embed this query) is
-        # recorded so traces show answers were produced with weaker retrieval.
-        audit.retrieval_mode = result.mode
-        audit.retrieval_degraded_reason = result.degraded_reason
-        return result
+        with audit.trace.span("retrieval") as span:
+            result = self._retriever.retrieve(f"{text} {_QUERY_HINT.get(decision.intent, '')}")
+            # BM25-only fallback (embeddings failed to load or to embed this query) is
+            # recorded so traces show answers were produced with weaker retrieval.
+            audit.retrieval_mode = result.mode
+            audit.retrieval_degraded_reason = result.degraded_reason
+            span.set(
+                retriever=result.mode,
+                degraded_reason=result.degraded_reason,
+                no_evidence=result.status == "no_evidence",
+                top=[
+                    {
+                        "chunk_id": h.chunk.chunk_id,
+                        "rrf": round(h.rrf_score, 4),
+                        "bm25": round(h.bm25_score, 3),
+                        "cosine": None if h.cosine is None else round(h.cosine, 3),
+                    }
+                    for h in result.hits[:5]
+                ],
+                quarantined_excluded=list(self._retriever.quarantined_ids),
+            )
+            return result
 
     def _evidence(self, decision: Decision, retrieved: list[Chunk]) -> dict[str, Chunk]:
         """Citable chunks = the decision's customer-visible clauses + retrieved chunks,
@@ -488,15 +597,14 @@ class Agent:
         internal_score = account.behavioural_score if account else None
         guard_args = (ctx, min_claims, internal_score, customer_id, suppress_sales)
 
-        first = self._verify(self._compose(payload, audit), *guard_args)
-        self._record(audit, first)
+        first = self._guarded(self._compose(payload, audit), guard_args, audit)
         if first.ok:
             return first
 
         audit.repair_attempted = True
+        audit.trace.spans[-1].set(repair_next=True)
         payload["repair"] = self._repair_feedback(first, internal_score)
-        second = self._verify(self._compose(payload, audit), *guard_args)
-        self._record(audit, second)
+        second = self._guarded(self._compose(payload, audit), guard_args, audit)
         return second if second.ok else None
 
     @staticmethod
@@ -520,12 +628,18 @@ class Agent:
         ctx: VerificationContext,
         mode: str,
     ) -> dict[str, Any]:
+        # Code formats every amount (Indian grouping) so the reply copies a correct
+        # string instead of formatting numbers itself.
+        for f in decision_view["facts"]:
+            if f["unit"] == "INR" and isinstance(f["value"], int | float):
+                f["display"] = format_inr(f["value"])
         account_facts = [
             {
                 "source_id": f"{ACCOUNT_SOURCE_PREFIX}{f['name']}",
                 "name": f["name"],
                 "value": f["value"],
                 "unit": f["unit"],
+                **({"display": f["display"]} if "display" in f else {}),
             }
             for f in decision_view["facts"]
             if f"{ACCOUNT_SOURCE_PREFIX}{f['name']}" in ctx.account_source_ids
@@ -545,22 +659,44 @@ class Agent:
         """LLM composition with TEMPLATE MODE as the fallback. Unusable output (bad
         JSON, wrong shape) gets one more attempt; an outage goes straight to templates.
         Once templates are in use for a turn, the LLM is not asked again that turn."""
+        purpose = "repair" if "repair" in payload else "first"
         if not audit.template_mode:
             for attempt in range(2):
-                try:
-                    result = self._llm.complete_json(
-                        self._composer_prompt, json.dumps(payload), COMPOSER_SCHEMA
-                    )
-                    return ComposerOutput.model_validate(result.data)
-                except (LLMBadOutput, ValidationError):
-                    if attempt == 0:
-                        audit.fallbacks.append("composer:retry_bad_output")
-                        continue
-                except (LLMUnavailable, ConfigError):
-                    pass
+                with audit.trace.span("composer") as span:
+                    span.set(purpose=purpose, mode="llm", call=attempt + 1)
+                    try:
+                        result = self._llm.complete_json(
+                            self._composer_prompt, json.dumps(payload), COMPOSER_SCHEMA
+                        )
+                        _trace_llm(span, audit.trace, result)
+                        return ComposerOutput.model_validate(result.data)
+                    except (LLMBadOutput, ValidationError) as exc:
+                        span.fail(type(exc).__name__)
+                        if attempt == 0:
+                            audit.fallbacks.append("composer:retry_bad_output")
+                            continue
+                    except (LLMUnavailable, ConfigError) as exc:
+                        span.fail(type(exc).__name__)
                 break
             audit.fallbacks.append("composer:template")
-        return ComposerOutput.model_validate(compose_from_decision(payload))
+        with audit.trace.span("composer") as span:
+            span.set(purpose=purpose, mode="template")
+            return ComposerOutput.model_validate(compose_from_decision(payload))
+
+    def _guarded(
+        self, composed: ComposerOutput, guard_args: tuple[Any, ...], audit: TurnAudit
+    ) -> Grounded:
+        with audit.trace.span("guards") as span:
+            grounded = self._verify(composed, *guard_args)
+            self._record(audit, grounded)
+            span.set(
+                passed=grounded.ok,
+                claims_kept=len(grounded.claims),
+                claims_dropped=[list(f.reasons) for f in grounded.failures],
+                fired=[f"{v.guard}:{v.reason}" for v in grounded.violations],
+                question_covered=grounded.question_covered,
+            )
+            return grounded
 
     def _verify(
         self,
@@ -609,7 +745,12 @@ class Agent:
             if not r.passed
         )
         return Grounded(
-            message, tuple(kept), tuple(failures), tuple(violations), composed.closing.strip()
+            message,
+            tuple(kept),
+            tuple(failures),
+            tuple(violations),
+            composed.closing.strip(),
+            composed.question_covered,
         )
 
     @staticmethod
@@ -648,7 +789,7 @@ class Agent:
         audit.safe_refusal = True
         message = MSG_SAFE_REFUSAL + MSG_PASSED_TO_COLLEAGUE
         request, message = self._hand_over(
-            customer_id, self._general_route(), message, MSG_PASSED_TO_COLLEAGUE.strip()
+            audit, customer_id, self._general_route(), message, MSG_PASSED_TO_COLLEAGUE.strip()
         )
         return AgentResponse(
             status="refuse",
@@ -671,7 +812,7 @@ class Agent:
             message, closing = MSG_SAFE_REFUSAL + MSG_PASSED_TO_COLLEAGUE, MSG_PASSED_TO_COLLEAGUE
         else:
             message, closing = grounded.message, grounded.closing
-        request, message = self._hand_over(customer_id, unknown, message, closing.strip())
+        request, message = self._hand_over(audit, customer_id, unknown, message, closing.strip())
         return AgentResponse(
             status="refuse",
             message=message,
@@ -702,27 +843,40 @@ class Agent:
         return "answer"
 
     def _hand_over(
-        self, customer_id: str, decision: Decision, message: str, closing: str
+        self, audit: TurnAudit, customer_id: str, decision: Decision, message: str, closing: str
     ) -> tuple[ServiceRequestRef | None, str]:
         """Raise the request the rules engine asked for (decision.raise_request:
         explicit requests/reports, limit referrals, unclear intents, a decline that needs
         a human). The outcome sentence is written by code AFTER the guards: a reference
         only for a request that really exists; otherwise the composer's closing (which
         may promise a follow-up) is replaced by an honest next step."""
-        request = self._raise(customer_id, decision)
+        request = self._raise(customer_id, decision, audit)
         if request is None:
             return None, _replace_closing(message, closing, MSG_REQUEST_NOT_LOGGED)
         return request, message + MSG_REQUEST_LOGGED.format(request_id=request.request_id)
 
-    def _raise(self, customer_id: str, decision: Decision) -> ServiceRequestRef | None:
-        if decision.route is None:
-            return None
-        summary = _REQUEST_SUMMARY.get(decision.intent, _REQUEST_SUMMARY[Intent.UNKNOWN])
-        try:
-            raw = self._tools.raise_service_request(customer_id, decision.route.queue, summary)
-        except (UpstreamTimeout, InvalidCategory, CustomerNotFound, ValidationFailure):
-            return None
-        return ServiceRequestRef.model_validate(raw)
+    def _raise(
+        self, customer_id: str, decision: Decision, audit: TurnAudit
+    ) -> ServiceRequestRef | None:
+        with audit.trace.span("tool_raise_service_request") as span:
+            if decision.route is None:
+                span.fail("NoRoute")
+                return None
+            span.set(queue=decision.route.queue)
+            summary = _REQUEST_SUMMARY.get(decision.intent, _REQUEST_SUMMARY[Intent.UNKNOWN])
+            try:
+                raw = self._tools.raise_service_request(customer_id, decision.route.queue, summary)
+            except (UpstreamTimeout, InvalidCategory, CustomerNotFound, ValidationFailure) as exc:
+                span.fail(type(exc).__name__)
+                span.set(created=False)
+                return None
+            request = ServiceRequestRef.model_validate(raw)
+            span.set(
+                created=True,
+                request_id=request.request_id,
+                deduplicated=self._tools.last_request_deduplicated,
+            )
+            return request
 
     def _response(
         self,
@@ -777,6 +931,33 @@ class Agent:
         )
 
 
+def _trace_decision(span: Span, decision: Decision) -> None:
+    """What the rules decided, without internals: visible reason flags only (a hidden
+    reason such as the vulnerable-customer flag is counted, not named), and never the
+    internal score or the account record."""
+    span.set(
+        intent=decision.intent.value,
+        outcome=decision.outcome,
+        reason_code=decision.reason_code,
+        reason_flags=[r.flag for r in decision.reasons if r.customer_visible],
+        hidden_reasons=sum(1 for r in decision.reasons if not r.customer_visible),
+        unverifiable=[u.check for u in decision.unverifiable],
+        conflicts=[c.topic for c in decision.conflicts],
+        route=decision.route.queue if decision.route else None,
+        raise_request=decision.raise_request,
+    )
+
+
+def _trace_llm(span: Span, trace: Trace, result: LLMResult) -> None:
+    trace.add_tokens(result.input_tokens, result.output_tokens)
+    span.set(
+        model=result.model,
+        input_tokens=result.input_tokens,
+        output_tokens=result.output_tokens,
+        llm_latency_ms=result.latency_ms,
+    )
+
+
 def _replace_closing(message: str, closing: str, replacement: str) -> str:
     """Swap the composer's closing sentence for a code-written ending."""
     if closing and message.endswith(closing):
@@ -793,4 +974,5 @@ def build_agent(settings: Settings | None = None, llm: LLMClient | None = None) 
         tools=build_tool_runtime(settings),
         retriever=build_retriever(use_embeddings=True),
         customer_names={cid: acc["name"] for cid, acc in accounts.items()},
+        trace_writer=TraceWriter(settings.trace_dir),
     )

@@ -1,0 +1,146 @@
+{
+  "trace_id": "sample-decline",
+  "timestamp": "2026-12-15T12:17:55+00:00",
+  "customer": "0cc967fb4ae4d6c4",
+  "message_length": 43,
+  "prompt_versions": {
+    "intent": "intent.v1",
+    "composer": "composer.v2"
+  },
+  "status": "decline_with_reason",
+  "spans": [
+    {
+      "name": "input_guard",
+      "status": "ok",
+      "latency_ms": 0,
+      "valid_input": true,
+      "injection_detected": false,
+      "injection_patterns": null,
+      "legitimate_remainder": true,
+      "other_customer_id_redacted": false
+    },
+    {
+      "name": "intent",
+      "status": "ok",
+      "latency_ms": 1289,
+      "model": "claude-opus-5-5",
+      "input_tokens": 1361,
+      "output_tokens": 49,
+      "llm_latency_ms": 1289,
+      "classifier": "llm",
+      "intent": "limit_increase",
+      "confidence": 0.97
+    },
+    {
+      "name": "tool_get_account_state",
+      "status": "ok",
+      "latency_ms": 0,
+      "attempts": 1,
+      "attempt_results": [
+        "ok"
+      ],
+      "timeouts": 0,
+      "circuit": "closed"
+    },
+    {
+      "name": "rules",
+      "status": "ok",
+      "latency_ms": 0,
+      "intent": "limit_increase",
+      "outcome": "decline",
+      "reason_code": "AA04",
+      "reason_flags": [
+        "open_dispute"
+      ],
+      "hidden_reasons": 0,
+      "unverifiable": [
+        "debt_burden_ratio_max_55pct",
+        "max_4x_monthly_income"
+      ],
+      "conflicts": [],
+      "route": null,
+      "raise_request": false
+    },
+    {
+      "name": "retrieval",
+      "status": "ok",
+      "latency_ms": 12,
+      "retriever": "hybrid",
+      "degraded_reason": null,
+      "no_evidence": false,
+      "top": [
+        {
+          "chunk_id": "POL-CRD-001#s2",
+          "rrf": 0.0325,
+          "bm25": 0.477,
+          "cosine": 0.8
+        },
+        {
+          "chunk_id": "POL-CRD-001#s3.1",
+          "rrf": 0.0315,
+          "bm25": 0.477,
+          "cosine": 0.743
+        },
+        {
+          "chunk_id": "POL-CRD-001#s3.4",
+          "rrf": 0.0315,
+          "bm25": 0.477,
+          "cosine": 0.753
+        },
+        {
+          "chunk_id": "POL-CRD-001#s1",
+          "rrf": 0.0311,
+          "bm25": 0.365,
+          "cosine": 0.779
+        },
+        {
+          "chunk_id": "POL-CRD-001#s3.3",
+          "rrf": 0.0305,
+          "bm25": 0.368,
+          "cosine": 0.718
+        }
+      ],
+      "quarantined_excluded": [
+        "POL-OPS-012#doc.4"
+      ]
+    },
+    {
+      "name": "composer",
+      "status": "ok",
+      "latency_ms": 3662,
+      "purpose": "first",
+      "mode": "llm",
+      "call": 1,
+      "model": "claude-opus-5-5",
+      "input_tokens": 2827,
+      "output_tokens": 332,
+      "llm_latency_ms": 3661
+    },
+    {
+      "name": "guards",
+      "status": "ok",
+      "latency_ms": 1,
+      "passed": true,
+      "claims_kept": 4,
+      "claims_dropped": [],
+      "fired": []
+    },
+    {
+      "name": "final",
+      "status": "decline_with_reason",
+      "latency_ms": 0,
+      "reason_code": "AA04",
+      "claims": 4,
+      "request_queue": null,
+      "fallbacks": [],
+      "safe_refusal": false
+    }
+  ],
+  "totals": {
+    "latency_ms": 4965,
+    "input_tokens": 4188,
+    "output_tokens": 381,
+    "estimated_cost_usd": 0.024372
+  },
+  "errors": []
+}
