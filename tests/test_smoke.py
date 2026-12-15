@@ -27,6 +27,9 @@ MODULES = [
     "agent.errors",
     "tools",
     "tools.account_tools",
+    "tools.failures",
+    "tools.routing",
+    "tools.runtime",
     "observability",
     "observability.tracing",
 ]
