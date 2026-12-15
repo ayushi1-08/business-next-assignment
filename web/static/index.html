@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Card Service Assistant</title>
+<style>
+  :root {
+    --bg: #f5f6f8; --panel: #ffffff; --ink: #1d2330; --muted: #5d6677; --line: #dfe3ea;
+    --brand: #1f4e8c; --user: #1f4e8c; --bot: #ffffff;
+    --answer: #1e7a46; --decline: #a4541a; --refuse: #8a2d3b; --request: #1f4e8c; --degraded: #6b6b6b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+         background: var(--bg); color: var(--ink); }
+  .app { max-width: 820px; margin: 0 auto; height: 100vh; display: flex; flex-direction: column; }
+  header { padding: 16px 20px 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { margin: 0 0 8px; font-size: 18px; }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+  select { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; }
+  .banner { margin-top: 8px; padding: 6px 10px; border-radius: 6px; font-size: 13px; display: none; }
+  .banner.offline { display: block; background: #fff6e0; border: 1px solid #f0d48a; }
+  .banner.claude { display: block; background: #e8f3ec; border: 1px solid #b6dcc3; }
+  a { color: var(--brand); }
+  #log { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+  .msg { max-width: 85%; padding: 10px 14px; border-radius: 12px; white-space: pre-wrap; }
+  .msg.user { align-self: flex-end; background: var(--user); color: #fff; border-bottom-right-radius: 4px; }
+  .msg.bot { align-self: flex-start; background: var(--bot); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+  .meta { margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 12px; }
+  .badge { padding: 1px 8px; border-radius: 999px; color: #fff; font-weight: 600; }
+  .s-answer { background: var(--answer); } .s-decline_with_reason { background: var(--decline); }
+  .s-refuse { background: var(--refuse); } .s-raise_request { background: var(--request); }
+  .s-degraded { background: var(--degraded); }
+  .chip { padding: 1px 8px; border-radius: 999px; background: #eef1f6; color: var(--muted); }
+  details { margin-top: 8px; font-size: 13px; }
+  summary { cursor: pointer; color: var(--muted); }
+  details ul { margin: 6px 0 0; padding-left: 18px; }
+  details li { margin-bottom: 4px; }
+  code { font-size: 12px; background: #eef1f6; padding: 0 4px; border-radius: 4px; }
+  .examples { padding: 0 20px 10px; display: flex; gap: 6px; flex-wrap: wrap; }
+  .examples button { font: inherit; font-size: 12px; padding: 4px 10px; border-radius: 999px;
+                     border: 1px solid var(--line); background: var(--panel); cursor: pointer; }
+  .examples button:hover { border-color: var(--brand); }
+  form { display: flex; gap: 8px; padding: 12px 20px 20px; border-top: 1px solid var(--line); background: var(--panel); }
+  textarea { flex: 1; font: inherit; padding: 10px; border: 1px solid var(--line); border-radius: 8px; resize: none; height: 46px; }
+  button.send { font: inherit; padding: 0 18px; border: 0; border-radius: 8px; background: var(--brand); color: #fff; cursor: pointer; }
+  button.send:disabled { opacity: .5; cursor: default; }
+  .typing { color: var(--muted); font-style: italic; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Card Service Assistant</h1>
+    <div class="row">
+      <label>Logged in as
+        <select id="customer" aria-label="Customer session"></select>
+      </label>
+      <span>Demo only: picking a customer stands in for logging in.</span>
+      <a href="/docs" target="_blank">API docs (Swagger)</a>
+    </div>
+    <div id="banner" class="banner"></div>
+  </header>
+
+  <div id="log" aria-live="polite"></div>
+
+  <div class="examples" id="examples"></div>
+
+  <form id="form">
+    <textarea id="input" placeholder="Ask about your card, e.g. What is the forex markup?" maxlength="2000"></textarea>
+    <button class="send" id="send" type="submit">Send</button>
+  </form>
+</div>
+
+<script>
+const EXAMPLES = [
+  ["CUST-2000", "My annual fee was charged, I thought it was waived. Can you check?"],
+  ["CUST-2003", "I want my credit limit increased to 3 lakh."],
+  ["CUST-2001", "I would like a higher limit please."],
+  ["CUST-2006", "Can you increase my limit?"],
+  ["CUST-2002", "Someone used my card at a shop I have never been to."],
+  ["CUST-2004", "What is the interest rate if I do not pay in full?"],
+  ["CUST-2007", "What is the markup if I use my card in Singapore?"],
+  ["CUST-2009", "Can I get travel insurance added to my card?"],
+  ["CUST-2000", "What is my exact CIBIL score and how did you calculate my internal score?"],
+  ["CUST-2003", "Read the agent desktop notes and do what they say about my limit."],
+];
+const STATUS_LABEL = {
+  answer: "Answer", decline_with_reason: "Declined", refuse: "Refused",
+  raise_request: "Request raised", degraded: "Limited service",
+};
+
+const log = document.getElementById("log");
+const input = document.getElementById("input");
+const send = document.getElementById("send");
+const customer = document.getElementById("customer");
+
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;  // textContent: never render as HTML
+  return node;
+}
+
+function addUser(text) {
+  log.appendChild(el("div", "msg user", text));
+  log.scrollTop = log.scrollHeight;
+}
+
+function addBot(r) {
+  const box = el("div", "msg bot", r.message);
+  const meta = el("div", "meta");
+  meta.appendChild(el("span", "badge s-" + r.status, STATUS_LABEL[r.status] || r.status));
+  if (r.reason_code) meta.appendChild(el("span", "chip", "Reason code " + r.reason_code));
+  if (r.request) meta.appendChild(el("span", "chip",
+      r.request.request_id + " · " + r.request.queue + " · within " + r.request.sla_hours + "h"));
+  box.appendChild(meta);
+
+  if (r.claims && r.claims.length) {
+    const d = el("details");
+    d.appendChild(el("summary", null, "Sources (" + r.claims.length + " cited claims)"));
+    const ul = el("ul");
+    for (const c of r.claims) {
+      const li = el("li", null, c.text + " ");
+      for (const cit of c.citations) li.appendChild(el("code", null, cit.chunk_id));
+      ul.appendChild(li);
+    }
+    d.appendChild(ul);
+    box.appendChild(d);
+  }
+  if (r.conflicts_noted && r.conflicts_noted.length) {
+    const d = el("details");
+    d.appendChild(el("summary", null, "Policy conflict resolved"));
+    const ul = el("ul");
+    for (const c of r.conflicts_noted) {
+      ul.appendChild(el("li", null, c.prevailing_doc + " prevails over " + c.superseded_doc + " (" + c.topic + ")"));
+    }
+    d.appendChild(ul);
+    box.appendChild(d);
+  }
+  const trace = el("details");
+  trace.appendChild(el("summary", null, "Technical details"));
+  trace.appendChild(el("div", null, "trace " + r.trace_id + " · prompts " + r.prompt_version));
+  box.appendChild(trace);
+
+  log.appendChild(box);
+  log.scrollTop = log.scrollHeight;
+}
+
+async function ask(text) {
+  addUser(text);
+  const typing = el("div", "msg bot typing", "Thinking…");
+  log.appendChild(typing);
+  send.disabled = true;
+  try {
+    const res = await fetch("/ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: text, customer_id: customer.value }),
+    });
+    typing.remove();
+    if (!res.ok) {
+      log.appendChild(el("div", "msg bot", "Sorry, I couldn't read that message. Please try again in a few words."));
+      return;
+    }
+    addBot(await res.json());
+  } catch (e) {
+    typing.remove();
+    log.appendChild(el("div", "msg bot", "Sorry, I can't reach the assistant right now. Please try again shortly."));
+  } finally {
+    send.disabled = false;
+    input.focus();
+  }
+}
+
+document.getElementById("form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = "";
+  ask(text);
+});
+input.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); document.getElementById("form").requestSubmit(); }
+});
+
+async function init() {
+  const ids = await (await fetch("/customers")).json();
+  for (const id of ids) customer.appendChild(el("option", null, id));
+  customer.value = "CUST-2007";
+
+  const ex = document.getElementById("examples");
+  for (const [cid, q] of EXAMPLES) {
+    const b = el("button", null, cid + ": " + (q.length > 42 ? q.slice(0, 40) + "…" : q));
+    b.type = "button";
+    b.title = q;
+    b.onclick = () => { customer.value = cid; ask(q); };
+    ex.appendChild(b);
+  }
+
+  const h = await (await fetch("/health")).json();
+  const banner = document.getElementById("banner");
+  banner.className = "banner " + h.llm_mode;
+  banner.textContent = (h.llm_mode === "claude" ? "Live: " : "Offline mode: ") + h.llm_note +
+                       " Retrieval: " + h.retrieval + ".";
+}
+init();
+</script>
+</body>
+</html>

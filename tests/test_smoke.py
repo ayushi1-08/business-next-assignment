@@ -39,6 +39,8 @@ MODULES = [
     "agent.keyword_intent",
     "agent.resilience",
     "run",
+    "web",
+    "web.app",
     "tools.account_tools",
     "tools.failures",
     "tools.routing",

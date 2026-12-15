@@ -15,18 +15,22 @@ dependencies = [
     "fastembed>=0.10,<0.11",
     "anthropic>=2.21,<3",
     "python-dotenv>=1.2,<2",
+    # Demo web layer (web/): a JSON API with Swagger docs and a one-page chat UI.
+    "fastapi>=0.168,<0.169",
+    "uvicorn>=0.57,<0.58",
 ]
 
 [project.optional-dependencies]
 dev = [
     "pytest>=9.2,<10",
     "pytest-cov>=7.1,<8",
+    "httpx>=0.29,<0.30",  # FastAPI's TestClient
     # Exact pin: lint results must not change between machines.
     "ruff==0.17.7",
 ]
 
 [tool.setuptools]
-packages = ["agent", "tools", "observability"]
+packages = ["agent", "tools", "observability", "web"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

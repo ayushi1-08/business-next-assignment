@@ -21,6 +21,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--customer", required=True, help="session customer id, e.g. CUST-2000")
     parser.add_argument("--fake", action="store_true", help="use the offline FakeLLM")
     args = parser.parse_args(argv)
+    # Replies can contain the rupee sign; Windows consoles default to cp1252, which can't
+    # print it, so force UTF-8 output rather than crash after a successful answer.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
 
     settings = load_settings()
     if args.fake:
